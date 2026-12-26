@@ -41,6 +41,7 @@ const selectedInvoiceIds = new Set<string>();
 const attemptedDraftIds = new Set<string>();
 let issuingExistingDrafts = false;
 let markingSelectedPaid = false;
+let selectedPaymentDate = todayIso();
 
 /** 以前の下書きも番号・発行日を保持しながら発行済みに移行する。 */
 async function issueExistingDrafts() {
@@ -397,6 +398,7 @@ export function renderInvoicesPage(root: HTMLElement) {
         <button class="btn btn-sm" id="btn-print-unpaid">未入金のみ印刷</button>
         <button class="btn btn-sm" id="btn-print-paid">入金済みのみ印刷</button>
         <button class="btn btn-sm btn-primary" id="btn-print-selected">選択した請求書を印刷</button>
+        <label>入金日 <input type="date" id="f-bulk-paid-date" value="${escapeHtml(selectedPaymentDate)}" required /></label>
         <button class="btn btn-sm btn-primary" id="btn-paid-selected">選択した請求書を入金済みにする</button>
         <span id="invoice-selection-count" style="font-size:13px"></span>
       </div>
@@ -635,6 +637,8 @@ export function renderInvoicesPage(root: HTMLElement) {
 
   const printModes: PrintInvoiceMode[] = ['all', 'unpaid', 'paid', 'selected'];
   function updateInvoiceSelection() {
+    const dateInput = root.querySelector<HTMLInputElement>('#f-bulk-paid-date');
+    if (dateInput) dateInput.disabled = markingSelectedPaid;
     const paidButton = root.querySelector<HTMLButtonElement>('#btn-paid-selected');
     if (paidButton) {
       paidButton.disabled = markingSelectedPaid || !store.getState().invoices.some((invoice) =>
@@ -684,15 +688,24 @@ export function renderInvoicesPage(root: HTMLElement) {
       catch { await showAlert('印刷画面を開けませんでした。もう一度お試しください。'); }
     });
   }
+  root.querySelector('#f-bulk-paid-date')?.addEventListener('change', (event) => {
+    selectedPaymentDate = (event.target as HTMLInputElement).value;
+  });
   root.querySelector('#btn-paid-selected')?.addEventListener('click', async () => {
     if (markingSelectedPaid) return;
+    const dateInput = root.querySelector<HTMLInputElement>('#f-bulk-paid-date');
+    if (!dateInput?.value || !dateInput.checkValidity()) {
+      await showAlert('入金日を選択してください。');
+      return;
+    }
+    const paidDate = dateInput.value;
+    selectedPaymentDate = paidDate;
     const targets = store.getState().invoices.filter((invoice) =>
       selectedInvoiceIds.has(invoice.id) && invoice.status === 'issued' && invoice.totalAmount !== 0 && !invoice.paidDate);
     if (!targets.length) return;
     markingSelectedPaid = true;
     updateInvoiceSelection();
     try {
-      const paidDate = todayIso();
       const total = targets.reduce((sum, invoice) => sum + invoice.totalAmount, 0);
       if (!await showConfirm(`選択した未入金の請求書 ${targets.length}件（合計 ${formatYen(total)}）を入金済みにしますか？\n入金日：${formatDateJapanese(paidDate)}\nすでに入金済みの請求書は変更しません。`, '入金の一括登録')) return;
       const updatedIds = await store.markInvoicesPaid(targets.map((invoice) => invoice.id), paidDate);
