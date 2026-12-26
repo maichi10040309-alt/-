@@ -16,7 +16,7 @@ import {
   parseYearMonth,
   todayIso,
 } from '@/utils/date';
-import { buildInvoiceMonths, endingChargeMonths, getClientCycles, type BillingCycle } from '@/utils/billing';
+import { recalculateInvoice, buildInvoiceMonths, endingChargeMonths, getClientCycles, type BillingCycle } from '@/utils/billing';
 import { navigate } from '@/ui/router';
 import { showAlert, showConfirm } from '@/ui/components/dialog';
 import { chooseEndingCharge, type EndingSelection } from '@/ui/components/endingInvoiceDialog';
@@ -1068,6 +1068,7 @@ function invoiceSheetHtml(invoice: Invoice): string {
 }
 
 const addingEndingMonth = new Set<string>();
+const reissuingInvoiceIds = new Set<string>();
 
 export function renderInvoiceDetailPage(root: HTMLElement, invoiceId: string) {
   const invoice = store.getState().invoices.find((i) => i.id === invoiceId);
@@ -1094,6 +1095,7 @@ export function renderInvoiceDetailPage(root: HTMLElement, invoiceId: string) {
       ${!invoice.months.some((month) => month.endingCharge)
         ? '<button class="btn" id="btn-append-ending">終了月分を追加</button>'
         : '<button class="btn" id="btn-remove-ending">終了月分を取り消す</button>'}
+      <button class="btn" id="btn-reissue-invoice">最新の金額で再発行</button>
       <button class="btn btn-danger" id="btn-delete-invoice">請求書を削除</button>
       <button class="btn" id="btn-print" ${invoice.totalAmount === 0 ? 'disabled' : ''}>🖨 印刷</button>
     </div>
@@ -1116,6 +1118,50 @@ export function renderInvoiceDetailPage(root: HTMLElement, invoiceId: string) {
     if (!saved) await showAlert('発行日の保存に失敗しました。再度お試しください。');
   });
   root.querySelector('#btn-back')?.addEventListener('click', () => navigate('invoices'));
+  root.querySelector('#btn-reissue-invoice')?.addEventListener('click', async () => {
+    if (reissuingInvoiceIds.has(invoiceId) || addingEndingMonth.has(invoiceId)) return;
+    reissuingInvoiceIds.add(invoiceId);
+    const button = root.querySelector<HTMLButtonElement>('#btn-reissue-invoice');
+    if (button) button.disabled = true;
+    try {
+      const snapshot = await store.fetchInvoiceReissueState();
+      const current = snapshot.invoices.find((entry) => entry.id === invoiceId);
+      if (!current) {
+        await showAlert('請求書が見つかりません。再読み込みして確認してください。');
+        return;
+      }
+      if (current.paidDate) {
+        await showAlert('入金済みの請求書は金額を変更できません。入金状況を確認し、必要に応じて「未入金に戻す」から操作してください。');
+        return;
+      }
+      const rebuilt = recalculateInvoice(current, snapshot.usageEntries, snapshot.lateAdjustments, snapshot.items);
+      const updated = { ...rebuilt, status: 'issued' as const };
+      if (updated.totalAmount === 0) {
+        await showAlert('最新の請求額は0円のため再発行できません。月次利用入力の保存内容を確認してください。');
+        return;
+      }
+      if (!await showConfirm(`保存済みの利用内容で請求書を再発行しますか？\n変更前：${formatYen(current.totalAmount)}\n変更後：${formatYen(updated.totalAmount)}\n請求書番号・発行日・備考は引き継ぎます。\n未保存の入力は反映されません。`, '請求書の再発行')) return;
+      const latest = await store.fetchInvoiceReissueState();
+      const latestInvoice = latest.invoices.find((entry) => entry.id === invoiceId);
+      if (!latestInvoice || JSON.stringify(latestInvoice) !== JSON.stringify(current) ||
+          JSON.stringify(recalculateInvoice(latestInvoice, latest.usageEntries, latest.lateAdjustments, latest.items)) !== JSON.stringify(rebuilt)) {
+        await showAlert('請求内容が更新されました。最新の内容を確認してもう一度操作してください。');
+        return;
+      }
+      if (!await store.reissueInvoice(current, updated)) {
+        store.refreshNow();
+        await showAlert('再発行できませんでした。通信状態と最新の請求内容を確認してください。');
+        return;
+      }
+      await showAlert('最新の金額で再発行しました。「印刷」から印刷できます。');
+    } catch (error) {
+      console.error('invoice reissue failed', error);
+      await showAlert('最新の請求内容を取得できませんでした。通信状態を確認してください。');
+    } finally {
+      reissuingInvoiceIds.delete(invoiceId);
+      if (button) button.disabled = false;
+    }
+  });
   root.querySelector('#btn-remove-ending')?.addEventListener('click', async () => {
     if (addingEndingMonth.has(invoiceId)) return;
     addingEndingMonth.add(invoiceId);

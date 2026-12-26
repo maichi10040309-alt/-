@@ -552,6 +552,32 @@ class Store {
     );
   }
 
+  /** 再発行前に共有DBの最新実績と請求書を取得する。失敗時は更新しない。 */
+  async fetchInvoiceReissueState(): Promise<AppState> {
+    return fetchAllFromSupabase();
+  }
+
+  reissueInvoice(current: Invoice, updated: Invoice): Promise<boolean> {
+    if (current.paidDate || this.pendingWrites > 0 || this.deletingInvoiceIds.has(current.id)) return Promise.resolve(false);
+    return this.trackWrite((async () => {
+      const row = invoiceToDb(updated);
+      const saved = await this.runWrite(supabase.from('invoices').update({
+        months: row.months, adjustments: row.adjustments, status: 'issued',
+        total_amount: row.total_amount, non_taxable_total: row.non_taxable_total,
+        taxable_total: row.taxable_total,
+      }).eq('id', current.id).is('paid_date', null)
+        .eq('total_amount', current.totalAmount)
+        .eq('months', JSON.stringify(current.months))
+        .eq('adjustments', JSON.stringify(current.adjustments))
+        .select('id').single(), 'invoice reissue failed');
+      if (saved) {
+        this.state.invoices = this.state.invoices.map((invoice) => invoice.id === current.id ? updated : invoice);
+        this.notify();
+      }
+      return saved;
+    })());
+  }
+
   async markInvoicesPaid(ids: string[], paidDate: string): Promise<string[]> {
     const updatedIds: string[] = [];
     const eligibleIds = [...new Set(ids)].filter((id) => this.state.invoices.some((invoice) =>

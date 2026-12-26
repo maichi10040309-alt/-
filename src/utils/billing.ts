@@ -1,4 +1,5 @@
 import type { BillingType, Client, EndingCharge, Invoice, InvoiceMonth, InvoiceBillingCategory, LateAdjustment, RentalItem, UsageEntry, YearMonth } from '@/types';
+import { invoiceDisplayMonths } from '@/utils/invoiceSchedule';
 import { addMonths, parseYearMonth, ymCompare } from '@/utils/date';
 
 export function endingChargeMonths(invoices: Invoice[], clientId: string, category: InvoiceBillingCategory): Set<string> {
@@ -219,4 +220,21 @@ export function refreshInvoiceMonth(
     nonTaxableTotal: months.reduce((total, month) => total + month.nonTaxableSubtotal, 0) + adjustmentTotal('nontaxable'),
     taxableTotal: months.reduce((total, month) => total + month.taxableSubtotal, 0) + adjustmentTotal('taxable'),
   };
+}
+
+/** 保存済み実績・月遅れ調整で再計算し、識別情報と終了月の設定を保持する。 */
+export function recalculateInvoice(
+  invoice: Invoice, entries: UsageEntry[], adjustments: LateAdjustment[], items: RentalItem[]
+): Invoice {
+  const months = invoiceDisplayMonths(invoice);
+  const adjustmentMonths = months.filter((month) => month.yearMonth <= invoice.cycleEndMonth &&
+    !month.endingRemoved && !month.endingBilledPreviously).map((month) => month.yearMonth);
+  const rebuilt = buildInvoiceMonths({
+    clientId: invoice.clientId, cycleStartMonth: invoice.cycleStartMonth,
+    cycleEndMonth: invoice.cycleEndMonth, months: adjustmentMonths,
+    isDue: true, insuranceInvoice: null, privateInvoice: null, combinedInvoice: null,
+  }, entries, adjustments, items, invoice.billingCategory);
+  return months.reduce((result, month) =>
+    refreshInvoiceMonth(result, month.yearMonth, entries, items),
+    { ...invoice, months, adjustments: rebuilt.adjustments });
 }
