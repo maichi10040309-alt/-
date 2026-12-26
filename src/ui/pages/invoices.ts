@@ -37,6 +37,10 @@ const BILLING_TYPE_LABELS: Record<BillingType, string> = {
 
 let referenceMonth = currentYearMonth();
 let invoiceCustomerSort: CustomerSort = 'default';
+let invoicePaymentFilter: 'all' | 'unpaid' | 'paid' = 'all';
+function matchesPaymentFilter(invoice: Invoice): boolean {
+  return invoicePaymentFilter === 'all' || (invoicePaymentFilter === 'paid' ? !!invoice.paidDate : !invoice.paidDate);
+}
 const selectedInvoiceIds = new Set<string>();
 const attemptedDraftIds = new Set<string>();
 let issuingExistingDrafts = false;
@@ -188,7 +192,9 @@ export function renderInvoicesPage(root: HTMLElement) {
   const dueRows = allDueRows.filter(isCurrent).sort(compareDueRows);
   const pastDueRows = allDueRows.filter((r) => !isCurrent(r)).sort(compareDueRows);
 
-  const sortedInvoices = [...invoices].sort(compareInvoices);
+  const sortedInvoices = invoices.filter(matchesPaymentFilter).sort(compareInvoices);
+  const visibleInvoiceIds = new Set(sortedInvoices.map((invoice) => invoice.id));
+  for (const id of selectedInvoiceIds) if (!visibleInvoiceIds.has(id)) selectedInvoiceIds.delete(id);
   const invoiceIds = new Set(invoices.map((invoice) => invoice.id));
   for (const id of selectedInvoiceIds) if (!invoiceIds.has(id)) selectedInvoiceIds.delete(id);
   // 保存通知で再描画されても、移行を重複実行しない。
@@ -393,6 +399,14 @@ export function renderInvoicesPage(root: HTMLElement) {
 
     <div class="card">
       <h3 class="card-title">請求書一覧</h3>
+      <div class="toolbar-controls" style="margin-bottom:12px">
+        <label>入金状況 <select id="invoice-payment-filter">
+          <option value="all"${invoicePaymentFilter === 'all' ? ' selected' : ''}>すべて</option>
+          <option value="unpaid"${invoicePaymentFilter === 'unpaid' ? ' selected' : ''}>未入金のみ</option>
+          <option value="paid"${invoicePaymentFilter === 'paid' ? ' selected' : ''}>入金済みのみ</option>
+        </select></label>
+        <span style="font-size:13px">${sortedInvoices.length}件表示 / 全${invoices.length}件</span>
+      </div>
       <div class="toolbar-controls" style="flex-wrap:wrap;margin-bottom:12px">
         <button class="btn btn-sm" id="btn-print-all">すべて印刷</button>
         <button class="btn btn-sm" id="btn-print-unpaid">未入金のみ印刷</button>
@@ -428,6 +442,13 @@ export function renderInvoicesPage(root: HTMLElement) {
     </div>
   `;
 
+  root.querySelector('#invoice-payment-filter')?.addEventListener('change', (event) => {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value !== 'all' && value !== 'unpaid' && value !== 'paid') return;
+    invoicePaymentFilter = value;
+    selectedInvoiceIds.clear();
+    renderInvoicesPage(root);
+  });
   root.querySelector('#invoice-customer-sort')?.addEventListener('change', (event) => {
     invoiceCustomerSort = (event.target as HTMLSelectElement).value as CustomerSort;
     renderInvoicesPage(root);
@@ -678,7 +699,7 @@ export function renderInvoicesPage(root: HTMLElement) {
   });
   for (const mode of printModes) {
     root.querySelector(`#btn-print-${mode}`)?.addEventListener('click', async () => {
-      const current = [...store.getState().invoices].sort(compareInvoices);
+      const current = store.getState().invoices.filter(matchesPaymentFilter).sort(compareInvoices);
       const targets = invoicesForPrinting(current, mode);
       if (!targets.length) {
         await showAlert('印刷対象の請求書がありません。');
