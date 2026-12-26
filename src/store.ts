@@ -552,6 +552,32 @@ class Store {
     );
   }
 
+  async markInvoicesPaid(ids: string[], paidDate: string): Promise<string[]> {
+    const updatedIds: string[] = [];
+    const eligibleIds = [...new Set(ids)].filter((id) => this.state.invoices.some((invoice) =>
+      invoice.id === id && invoice.status === 'issued' && invoice.totalAmount !== 0 &&
+      !invoice.paidDate && !this.deletingInvoiceIds.has(id)));
+    await this.trackWrite((async () => {
+      for (let offset = 0; offset < eligibleIds.length; offset += 100) {
+        try {
+          const { data, error } = await supabase.from('invoices').update({ paid_date: paidDate })
+            .in('id', eligibleIds.slice(offset, offset + 100)).eq('status', 'issued')
+            .neq('total_amount', 0).is('paid_date', null).select('id');
+          if (error) throw error;
+          const saved = new Set((data ?? []).map((row) => row.id as string));
+          updatedIds.push(...saved);
+          this.state.invoices = this.state.invoices.map((invoice) =>
+            saved.has(invoice.id) ? { ...invoice, paidDate } : invoice);
+        } catch (error) {
+          console.error('bulk invoice payment update failed', error);
+        }
+      }
+      this.notify();
+      return updatedIds.length === eligibleIds.length;
+    })());
+    return updatedIds;
+  }
+
   updateInvoiceEndingMonth(current: Invoice, updated: Invoice): Promise<boolean> {
     if (current.paidDate || this.pendingWrites > 0 || this.deletingInvoiceIds.has(current.id)) return Promise.resolve(false);
     return this.trackWrite((async () => {
