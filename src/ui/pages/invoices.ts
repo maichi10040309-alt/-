@@ -37,9 +37,9 @@ const BILLING_TYPE_LABELS: Record<BillingType, string> = {
 
 let referenceMonth = currentYearMonth();
 let invoiceCustomerSort: CustomerSort = 'default';
-let invoicePaymentFilter: 'all' | 'unpaid' | 'paid' = 'all';
+let invoicePaymentFilter: 'unpaid' | 'paid' = 'unpaid';
 function matchesPaymentFilter(invoice: Invoice): boolean {
-  return invoicePaymentFilter === 'all' || (invoicePaymentFilter === 'paid' ? !!invoice.paidDate : !invoice.paidDate);
+  return invoicePaymentFilter === 'paid' ? !!invoice.paidDate : !invoice.paidDate;
 }
 const selectedInvoiceIds = new Set<string>();
 const attemptedDraftIds = new Set<string>();
@@ -399,15 +399,12 @@ export function renderInvoicesPage(root: HTMLElement) {
     </div>
 
     <div class="card">
-      <h3 class="card-title">請求書一覧</h3>
-      <div class="toolbar-controls" style="margin-bottom:12px">
-        <label>入金状況 <select id="invoice-payment-filter">
-          <option value="all"${invoicePaymentFilter === 'all' ? ' selected' : ''}>すべて</option>
-          <option value="unpaid"${invoicePaymentFilter === 'unpaid' ? ' selected' : ''}>未入金のみ</option>
-          <option value="paid"${invoicePaymentFilter === 'paid' ? ' selected' : ''}>入金済みのみ</option>
-        </select></label>
-        <span style="font-size:13px">${sortedInvoices.length}件表示 / 全${listInvoices.length}件</span>
+      <div class="toolbar-controls" style="margin-bottom:12px" aria-label="請求書の一覧切り替え">
+        <button type="button" class="btn${invoicePaymentFilter === 'unpaid' ? ' btn-primary' : ''}" data-payment-list="unpaid" aria-pressed="${invoicePaymentFilter === 'unpaid'}">請求書一覧（未入金） ${listInvoices.filter((invoice) => !invoice.paidDate).length}件</button>
+        <button type="button" class="btn${invoicePaymentFilter === 'paid' ? ' btn-primary' : ''}" data-payment-list="paid" aria-pressed="${invoicePaymentFilter === 'paid'}">入金済み一覧 ${listInvoices.filter((invoice) => !!invoice.paidDate).length}件</button>
       </div>
+      <h3 class="card-title">${invoicePaymentFilter === 'paid' ? '入金済み一覧' : '請求書一覧（未入金）'}</h3>
+      <p style="font-size:13px">${sortedInvoices.length}件表示</p>
       <div class="toolbar-controls" style="flex-wrap:wrap;margin-bottom:12px">
         <button class="btn btn-sm" id="btn-print-all">すべて印刷</button>
         <button class="btn btn-sm" id="btn-print-unpaid">未入金のみ印刷</button>
@@ -435,7 +432,7 @@ export function renderInvoicesPage(root: HTMLElement) {
         <tbody id="invoice-rows">
           ${
             sortedInvoices.length === 0
-              ? `<tr class="empty-row"><td colspan="9">請求書はまだ作成されていません。</td></tr>`
+              ? `<tr class="empty-row"><td colspan="9">${invoicePaymentFilter === 'paid' ? '入金済みの請求書はありません。' : '未入金の請求書はありません。'}</td></tr>`
               : sortedInvoices.map(invoiceRowHtml).join('')
           }
         </tbody>
@@ -443,12 +440,14 @@ export function renderInvoicesPage(root: HTMLElement) {
     </div>
   `;
 
-  root.querySelector('#invoice-payment-filter')?.addEventListener('change', (event) => {
-    const value = (event.target as HTMLSelectElement).value;
-    if (value !== 'all' && value !== 'unpaid' && value !== 'paid') return;
-    invoicePaymentFilter = value;
-    selectedInvoiceIds.clear();
-    renderInvoicesPage(root);
+  root.querySelectorAll<HTMLButtonElement>('[data-payment-list]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const value = button.dataset.paymentList;
+      if (value !== 'unpaid' && value !== 'paid') return;
+      invoicePaymentFilter = value;
+      selectedInvoiceIds.clear();
+      renderInvoicesPage(root);
+    });
   });
   root.querySelector('#invoice-customer-sort')?.addEventListener('change', (event) => {
     invoiceCustomerSort = (event.target as HTMLSelectElement).value as CustomerSort;
