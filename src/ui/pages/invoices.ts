@@ -192,7 +192,8 @@ export function renderInvoicesPage(root: HTMLElement) {
   const dueRows = allDueRows.filter(isCurrent).sort(compareDueRows);
   const pastDueRows = allDueRows.filter((r) => !isCurrent(r)).sort(compareDueRows);
 
-  const sortedInvoices = invoices.filter(matchesPaymentFilter).sort(compareInvoices);
+  const listInvoices = invoices.filter((invoice) => invoice.totalAmount !== 0);
+  const sortedInvoices = listInvoices.filter(matchesPaymentFilter).sort(compareInvoices);
   const visibleInvoiceIds = new Set(sortedInvoices.map((invoice) => invoice.id));
   for (const id of selectedInvoiceIds) if (!visibleInvoiceIds.has(id)) selectedInvoiceIds.delete(id);
   const invoiceIds = new Set(invoices.map((invoice) => invoice.id));
@@ -405,7 +406,7 @@ export function renderInvoicesPage(root: HTMLElement) {
           <option value="unpaid"${invoicePaymentFilter === 'unpaid' ? ' selected' : ''}>未入金のみ</option>
           <option value="paid"${invoicePaymentFilter === 'paid' ? ' selected' : ''}>入金済みのみ</option>
         </select></label>
-        <span style="font-size:13px">${sortedInvoices.length}件表示 / 全${invoices.length}件</span>
+        <span style="font-size:13px">${sortedInvoices.length}件表示 / 全${listInvoices.length}件</span>
       </div>
       <div class="toolbar-controls" style="flex-wrap:wrap;margin-bottom:12px">
         <button class="btn btn-sm" id="btn-print-all">すべて印刷</button>
